@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deadline Minus Three — the real deadline is three days early</title>
+<meta name="description" content="A deadline radar that treats official-deadline-minus-3-days as the real deadline and tracks submission state, not just dates.">
+<style>
+  /* Design system: UI/UX Pro Max "Flat Design" for a productivity dashboard,
+     adapted to neutral, meaning-bearing color — slate neutrals carry the UI,
+     color appears only where it means something (state/urgency). Teal is the
+     single primary-action color. No external fonts/assets: works offline. */
+  :root{
+    --bg:#f4f6f8; --card:#ffffff; --ink:#1e293b; --muted:#64748b;
+    --border:#dbe2ea; --primary:#0d9488; --primary-ink:#ffffff;
+    --green:#15803d; --green-bg:#dcfce7;
+    --amber:#b45309; --amber-bg:#fef3c7;
+    --red:#dc2626;   --red-bg:#fee2e2;
+    --gray:#64748b;  --gray-bg:#e2e8f0;
+    --radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+  .wrap{max-width:880px;margin:0 auto;padding:24px 16px 64px}
+  header h1{font-size:28px;margin:0 0 4px;letter-spacing:-.02em}
+  header p{margin:0;color:var(--muted);max-width:62ch}
+  .rule{margin:16px 0;padding:12px 16px;background:var(--card);border:1px solid var(--border);
+    border-left:4px solid var(--primary);border-radius:var(--radius)}
+  .rule strong{color:var(--primary)}
+  .summary{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+  .stat{flex:1 1 160px;background:var(--card);border:1px solid var(--border);
+    border-radius:var(--radius);padding:14px 16px}
+  .stat .n{font-size:32px;font-weight:700;line-height:1.1}
+  .stat .l{color:var(--muted);font-size:14px}
+  .stat.red .n{color:var(--red)} .stat.amber .n{color:var(--amber)}
+  .stat.green .n{color:var(--green)}
+  .silent{font-size:14px;color:var(--muted);margin:0 0 16px}
+  form.add{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+    padding:16px;margin-bottom:20px}
+  form.add h2{font-size:17px;margin:0 0 12px}
+  .grid{display:grid;grid-template-columns:2fr 1.4fr 1.4fr;gap:12px}
+  label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
+  input{width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;
+    font:inherit;background:#fff;color:var(--ink)}
+  input:focus{outline:2px solid var(--primary);outline-offset:1px}
+  .hint{font-size:13px;color:var(--muted);margin-top:4px}
+  button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--border);
+    background:#fff;color:var(--ink);padding:9px 14px;min-height:44px;
+    transition:background .15s ease,border-color .15s ease}
+  button:hover{background:#f1f5f9}
+  button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  button.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-ink);font-weight:600}
+  button.primary:hover{background:#0f766e}
+  form.add button{margin-top:14px}
+  .item{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+    padding:16px;margin-bottom:12px;border-left:6px solid var(--gray)}
+  .item.red{border-left-color:var(--red)} .item.amber{border-left-color:var(--amber)}
+  .item.green{border-left-color:var(--green)}
+  .item .top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+  .item h3{margin:0;font-size:18px}
+  .notes{color:var(--muted);font-size:14px}
+  .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap}
+  .badge.red{background:var(--red-bg);color:var(--red)}
+  .badge.amber{background:var(--amber-bg);color:var(--amber)}
+  .badge.green{background:var(--green-bg);color:var(--green)}
+  .badge.gray{background:var(--gray-bg);color:var(--gray)}
+  .dates{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+  .date{border:1px solid var(--border);border-radius:8px;padding:10px 12px}
+  .date .k{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .date .v{font-weight:600}
+  .date .cd{font-size:14px;color:var(--muted)}
+  .date.internal{border-color:var(--primary)}
+  .date.internal .k{color:var(--primary)}
+  .overdue{color:var(--red);font-weight:700}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .state-note{font-size:14px;color:var(--muted)}
+  .empty{color:var(--muted);text-align:center;padding:32px 0}
+  footer{color:var(--muted);font-size:14px;margin-top:32px}
+  @media (max-width:640px){
+    .grid{grid-template-columns:1fr}
+    .dates{grid-template-columns:1fr}
+    header h1{font-size:24px}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Deadline Minus Three</h1>
+    <p>A deadline radar for people juggling many contest and application deadlines.
+       It tracks <em>submission state</em>, not just dates — because a finished package
+       that was never actually submitted is worth exactly zero.</p>
+  </header>
+
+  <div class="rule">
+    <strong>The rule:</strong> every deadline's real deadline is <strong>three days before</strong>
+    the official one. Submitted and confirmed by then — or it escalates.
+  </div>
+
+  <section class="summary" aria-label="Summary">
+    <div class="stat red"><div class="n" id="count-red">0</div><div class="l">past internal deadline, not confirmed — escalate now</div></div>
+    <div class="stat amber"><div class="n" id="count-amber">0</div><div class="l">internal deadline within 3 days, not confirmed</div></div>
+    <div class="stat green"><div class="n" id="count-green">0</div><div class="l">submitted &amp; confirmed</div></div>
+  </section>
+  <p class="silent" id="silent-line"></p>
+
+  <form class="add" id="add-form">
+    <h2>Add a deadline</h2>
+    <div class="grid">
+      <div>
+        <label for="f-name">Name</label>
+        <input id="f-name" required placeholder="e.g. Spring Hackathon submission">
+      </div>
+      <div>
+        <label for="f-deadline">Official deadline</label>
+        <input id="f-deadline" type="datetime-local" required>
+      </div>
+      <div>
+        <label for="f-notes">Prize / notes <span class="hint">(optional)</span></label>
+        <input id="f-notes" placeholder="e.g. $500 · needs demo video">
+      </div>
+    </div>
+    <p class="hint" id="internal-preview"></p>
+    <button type="submit" class="primary">Add to radar</button>
+  </form>
+
+  <main id="list" aria-live="polite"></main>
+
+  <footer>
+    Data lives in your browser (localStorage) — no account, no server.
+    Born from a real miss: a submission package was ready, sign-in was never
+    confirmed, and the entry expired unsubmitted on deadline day.
+  </footer>
+</div>
+
+<script>
+"use strict";
+var DAY = 24 * 60 * 60 * 1000;
+var STORE_KEY = "deadline-minus-three-v1";
+
+/* ---------- pure logic (also exercised by the QA harness) ---------- */
+function internalDeadline(officialMs) { return officialMs - 3 * DAY; }
+
+/* Urgency is judged against the INTERNAL deadline, never the official one. */
+function urgency(item, nowMs) {
+  if (item.state === "submitted-confirmed") return "green";
+  var internal = internalDeadline(item.official);
+  if (nowMs > internal) return "red";              // past internal, unconfirmed: escalate
+  if (internal - nowMs <= 3 * DAY) return "amber"; // internal deadline within 3 days
+  return "gray";                                   // comfortable
+}
+
+function countdown(targetMs, nowMs) {
+  var diff = targetMs - nowMs;
+  var abs = Math.abs(diff);
+  var d = Math.floor(abs / DAY);
+  var h = Math.floor((abs % DAY) / 3600000);
+  var m = Math.floor((abs % 3600000) / 60000);
+  var core = d > 0 ? d + "d " + h + "h" : (h > 0 ? h + "h " + m + "m" : m + "m");
+  return diff >= 0 ? "in " + core : core + " ago";
+}
+
+function sortItems(items) {
+  return items.slice().sort(function (a, b) {
+    return internalDeadline(a.official) - internalDeadline(b.official);
+  });
+}
+
+/* ---------- state ---------- */
+function seedItems(now) {
+  return [
+    { id: "seed-1", name: "Sample: Winter Game Jam entry", notes: "$250 · package built, upload unconfirmed",
+      official: now + 1 * DAY, state: "prepared", confirmedAt: null },
+    { id: "seed-2", name: "Sample: ML competition final submission", notes: "$5,000 · baseline ready",
+      official: now + 5 * DAY, state: "not-started", confirmedAt: null },
+    { id: "seed-3", name: "Sample: Design contest portfolio", notes: "submitted last week",
+      official: now + 2 * DAY, state: "submitted-confirmed", confirmedAt: now - 4 * DAY },
+    { id: "seed-4", name: "Sample: Spring research grant application", notes: "essay draft in progress",
+      official: now + 21 * DAY, state: "not-started", confirmedAt: null }
+  ];
+}
+
+function loadItems() {
+  try {
+    var raw = localStorage.getItem(STORE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) { /* fall through to seed */ }
+  var items = seedItems(Date.now());
+  saveItems(items);
+  return items;
+}
+function saveItems(items) {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(items)); } catch (e) {}
+}
+
+var items = loadItems();
+
+/* ---------- rendering ---------- */
+function fmt(ms) {
+  return new Date(ms).toLocaleString(undefined, {
+    weekday: "short", month: "short", day: "numeric",
+    hour: "2-digit", minute: "2-digit"
+  });
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+var BADGE = {
+  red:   "ESCALATE — past internal deadline",
+  amber: "Internal deadline near",
+  green: "Submitted & confirmed",
+  gray:  "Comfortable"
+};
+var STATE_LABEL = {
+  "not-started": "Not started",
+  "prepared": "Prepared (not submitted)",
+  "submitted-confirmed": "Submitted & confirmed"
+};
+
+function render() {
+  var now = Date.now();
+  var counts = { red: 0, amber: 0, green: 0, gray: 0 };
+  items.forEach(function (it) { counts[urgency(it, now)]++; });
+  document.getElementById("count-red").textContent = counts.red;
+  document.getElementById("count-amber").textContent = counts.amber;
+  document.getElementById("count-green").textContent = counts.green;
+  var silent = counts.red + counts.amber;
+  document.getElementById("silent-line").textContent = silent === 0
+    ? "No silent losses waiting to happen. Everything near a deadline is confirmed."
+    : silent + " silent loss" + (silent === 1 ? "" : "es") +
+      " waiting to happen — prepared is not submitted, and submitted is not confirmed.";
+
+  var list = document.getElementById("list");
+  if (!items.length) {
+    list.innerHTML = '<p class="empty">No deadlines on the radar. Add one above.</p>';
+    return;
+  }
+  list.innerHTML = sortItems(items).map(function (it) {
+    var u = urgency(it, now);
+    var internal = internalDeadline(it.official);
+    var internalCd = it.state === "submitted-confirmed"
+      ? "confirmed " + countdown(it.confirmedAt, now).replace("in ", "") + (it.confirmedAt <= now ? "" : "")
+      : countdown(internal, now);
+    var officialCd = countdown(it.official, now);
+    var actions = "";
+    if (it.state === "not-started") {
+      actions += '<button data-act="prepare" data-id="' + it.id + '">Mark prepared</button>';
+    }
+    if (it.state !== "submitted-confirmed") {
+      actions += '<button class="primary" data-act="confirm" data-id="' + it.id + '">Mark submitted &amp; confirmed</button>';
+    } else {
+      actions += '<span class="state-note">Confirmed ' + fmt(it.confirmedAt) + '</span>' +
+                 '<button data-act="reopen" data-id="' + it.id + '">Reopen</button>';
+    }
+    actions += '<button data-act="delete" data-id="' + it.id + '" aria-label="Delete ' + esc(it.name) + '">Delete</button>';
+    return '<article class="item ' + u + '">' +
+      '<div class="top"><div><h3>' + esc(it.name) + '</h3>' +
+      (it.notes ? '<div class="notes">' + esc(it.notes) + '</div>' : '') +
+      '<div class="state-note">State: ' + STATE_LABEL[it.state] + '</div></div>' +
+      '<span class="badge ' + u + '">' + BADGE[u] + '</span></div>' +
+      '<div class="dates">' +
+        '<div class="date internal"><div class="k">Internal deadline (official − 3d)</div>' +
+          '<div class="v">' + fmt(internal) + '</div>' +
+          '<div class="cd' + (u === "red" ? " overdue" : "") + '">' + esc(internalCd) + '</div></div>' +
+        '<div class="date"><div class="k">Official deadline</div>' +
+          '<div class="v">' + fmt(it.official) + '</div>' +
+          '<div class="cd">' + esc(officialCd) + '</div></div>' +
+      '</div>' +
+      '<div class="actions">' + actions + '</div>' +
+    '</article>';
+  }).join("");
+}
+
+/* ---------- interactions ---------- */
+document.getElementById("list").addEventListener("click", function (ev) {
+  var btn = ev.target.closest("button[data-act]");
+  if (!btn) return;
+  var id = btn.getAttribute("data-id");
+  var act = btn.getAttribute("data-act");
+  var it = items.find(function (x) { return x.id === id; });
+  if (!it) return;
+  if (act === "prepare") it.state = "prepared";
+  if (act === "confirm") { it.state = "submitted-confirmed"; it.confirmedAt = Date.now(); }
+  if (act === "reopen") { it.state = "prepared"; it.confirmedAt = null; }
+  if (act === "delete") items = items.filter(function (x) { return x.id !== id; });
+  saveItems(items);
+  render();
+});
+
+var deadlineInput = document.getElementById("f-deadline");
+deadlineInput.addEventListener("input", function () {
+  var preview = document.getElementById("internal-preview");
+  if (!deadlineInput.value) { preview.textContent = ""; return; }
+  var official = new Date(deadlineInput.value).getTime();
+  preview.textContent = "Your real deadline: " + fmt(internalDeadline(official)) +
+    " (three days early). Be submitted and confirmed by then.";
+});
+
+document.getElementById("add-form").addEventListener("submit", function (ev) {
+  ev.preventDefault();
+  var name = document.getElementById("f-name").value.trim();
+  var official = new Date(deadlineInput.value).getTime();
+  if (!name || isNaN(official)) return;
+  items.push({
+    id: "it-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    name: name,
+    notes: document.getElementById("f-notes").value.trim(),
+    official: official,
+    state: "not-started",
+    confirmedAt: null
+  });
+  saveItems(items);
+  ev.target.reset();
+  document.getElementById("internal-preview").textContent = "";
+  render();
+});
+
+render();
+setInterval(render, 60000); // countdowns stay honest
+</script>
+</body>
+</html>
